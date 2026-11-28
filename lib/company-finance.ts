@@ -1,3 +1,5 @@
+import type {AsaasAnticipation} from './asaas-anticipations.ts';
+
 export const entryLabels = {
   receipt: 'Recebimento', expense: 'Despesa', transfer: 'Transferência entre contas',
   advance: 'Adiantamento da titular', refund: 'Devolução à titular',
@@ -7,15 +9,19 @@ export const entryLabels = {
 
 export type EntryKind = keyof typeof entryLabels;
 export type FinanceAccount = { id: string; name: string; business: boolean; opening: number };
+export type AsaasReceivableStatus = 'awaiting' | 'other';
 export type CashEntry = {
   id: string; name: string; kind: EntryKind; amount: number; date: string;
   status: 'planned' | 'confirmed' | 'cancelled'; from?: string; to?: string;
+  asaasStatus?: AsaasReceivableStatus;
   invoice?: string; due?: string; gross?: number; fee?: number; anticipation?: number;
 };
-export type Recurrence = Omit<CashEntry, 'date' | 'status' | 'invoice' | 'due'> & { day: number; start: string };
+export type Recurrence = Omit<CashEntry, 'date' | 'status' | 'invoice' | 'due' | 'asaasStatus'> & { day: number; start: string };
 export type CompanyFinance = {
   version: 1; cutoff: string; openingDebt: number; openingDebtNote?: string; accounts: FinanceAccount[];
   card: { closingDay: number; paymentDay: number; limit: number };
+  asaasAnticipations?: AsaasAnticipation[];
+  asaasQuote?: AsaasQuote;
   entries: CashEntry[]; recurring: Recurrence[]; reconciled: Record<string, string>;
 };
 
@@ -117,6 +123,32 @@ export function cents(value: string) {
   return Number.isSafeInteger(amount) ? amount : NaN;
 }
 
+export function asaasReceivableStatus(entry: CashEntry): AsaasReceivableStatus {
+  if (entry.kind !== 'receipt' || entry.status !== 'planned' || entry.to !== 'asaas') return 'other';
+  if (entry.asaasStatus) return entry.asaasStatus;
+  return 'other';
+}
+
+export function isUntouchedAsaasOpeningEntry(entry: CashEntry) {
+  // The first opening file held undated estimates rather than separately identified receivables.
+  return entry.kind === 'receipt' && entry.status === 'planned' && entry.to === 'asaas' &&
+    !entry.date && !entry.asaasStatus &&
+    (/^asaas-parcela-[1-8]$/.test(entry.id) || entry.id === 'asaas-analise');
+}
+
+export function asaasReceivables(entries: CashEntry[]) {
+  const awaiting = entries.filter(entry => asaasReceivableStatus(entry) === 'awaiting');
+  return {awaiting, total: awaiting.reduce((sum, entry) => sum + entry.amount, 0)};
+}
+
+export type AsaasQuote = {gross: number; net: number; due: string; quotedOn: string};
+
+export function asaasQuoteValid(quote: AsaasQuote) {
+  return !!quote && Number.isSafeInteger(quote.gross) && quote.gross > 0 &&
+    Number.isSafeInteger(quote.net) && quote.net >= 0 && quote.net <= quote.gross &&
+    (!quote.due || validDate(quote.due)) && validDate(quote.quotedOn);
+}
+
 export function validateEntry(entry: CashEntry, accounts: FinanceAccount[]) {
   if (!entry.name.trim() || (entry.date && !validDate(entry.date)))
     throw new Error('Informe uma descrição e use uma data válida.');
@@ -126,6 +158,9 @@ export function validateEntry(entry: CashEntry, accounts: FinanceAccount[]) {
   if (entry.status === 'confirmed' && !entry.date) throw new Error('Informe a data efetiva.');
   if ((entry.invoice && !validDate(entry.invoice)) || (entry.due && !validDate(entry.due)))
     throw new Error('Informe datas válidas para a fatura.');
+  if (entry.asaasStatus && (!['awaiting', 'other'].includes(entry.asaasStatus) ||
+      entry.kind !== 'receipt' || entry.to !== 'asaas'))
+    throw new Error('A situação do Asaas requer um recebimento com destino à conta Asaas.');
   const from = accounts.find(account => account.id === entry.from);
   const to = accounts.find(account => account.id === entry.to);
   switch (entry.kind) {
@@ -168,6 +203,13 @@ export function readFinanceSetup(text: string): CompanyFinance {
       !Array.isArray(data.accounts) || !Array.isArray(data.entries) || !Array.isArray(data.recurring) ||
       !data.card || ![data.card.closingDay, data.card.paymentDay].every(day => Number.isInteger(day) && day >= 1 && day <= 31) ||
       !Number.isSafeInteger(data.card.limit) || data.card.limit <= 0) throw new Error('Arquivo de configuração financeira inválido.');
+  if (data.asaasAnticipations !== undefined && (!Array.isArray(data.asaasAnticipations) ||
+      data.asaasAnticipations.some(entry => !entry?.id || typeof entry.status !== 'string' || !validDate(entry.due) ||
+        [entry.gross, entry.processingFee, entry.anticipationFee, entry.net].some(amount => !Number.isSafeInteger(amount) || amount < 0) ||
+        entry.gross - entry.processingFee - entry.anticipationFee !== entry.net)))
+    throw new Error('Confira o histórico de antecipações no arquivo.');
+  if (data.asaasQuote !== undefined && !asaasQuoteValid(data.asaasQuote))
+    throw new Error('Confira a última cotação do Asaas no arquivo.');
   const unique = (items: {id: string}[]) => new Set(items.map(item => item.id)).size === items.length;
   if (!unique(data.accounts) || !unique(data.recurring) || !unique(data.entries) ||
       data.accounts.some(account => !account.id || !account.name?.trim() || typeof account.business !== 'boolean' || !Number.isSafeInteger(account.opening)))

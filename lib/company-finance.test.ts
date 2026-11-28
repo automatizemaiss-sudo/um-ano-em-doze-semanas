@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {businessEffect, entriesThrough, invoiceDate, openInvoices, snapshot, validateEntry, type CashEntry, type CompanyFinance} from './company-finance.ts';
+import {asaasQuoteValid, asaasReceivables, businessEffect, entriesThrough, invoiceDate, openInvoices, snapshot, validateEntry, type CashEntry, type CompanyFinance} from './company-finance.ts';
+import {asaasAnticipationTotals, mergeAsaasAnticipations, parseAsaasAnticipations} from './asaas-anticipations.ts';
 import {readStatement} from './finance-statement.ts';
 
 const opening = (): CompanyFinance => ({
@@ -83,4 +84,42 @@ test('uma despesa recorrente sem valor fica agendada e só afeta o caixa quando 
   assert.equal(entriesThrough(finance, '2027-01-31').length, 2);
   assert.equal(snapshot(finance, '2026-12-01').cash, 25000);
   assert.equal(snapshot(finance, '2026-12-01').debt, 10000);
+});
+
+test('recebíveis manuais excluem estimativas iniciais, valores efetivados e outras contas', () => {
+  const original: CashEntry = {id: 'asaas-parcela-1', name: 'Parcela', amount: 7500, date: '2027-03-01', kind: 'receipt', status: 'planned', to: 'asaas'};
+  const entries: CashEntry[] = [
+    original,
+    {...original, id: 'asaas-analise', date: '', amount: 27500},
+    {...original, id: 'credit-new', asaasStatus: 'awaiting'},
+    {...original, id: 'asaas-parcela-2', status: 'confirmed'},
+    {...original, id: 'asaas-parcela-3', asaasStatus: 'other'},
+    {...original, id: 'asaas-parcela-4', status: 'cancelled'},
+    {...original, id: 'deposit', to: 'a'},
+  ];
+  const summary = asaasReceivables(entries);
+  assert.deepEqual(summary.awaiting.map(entry => entry.id), ['credit-new']);
+  assert.equal(summary.total, 7500);
+});
+
+test('a cotação preserva bruto e líquido e rejeita um líquido superior ao bruto', () => {
+  const quote = {gross: 120000, net: 103000, due: '2026-12-02', quotedOn: '2026-11-28'};
+  assert.equal(asaasQuoteValid(quote), true);
+  assert.equal(asaasQuoteValid({...quote, net: 130000}), false);
+  assert.equal(asaasQuoteValid({...quote, due: '2026-12-41'}), false);
+});
+
+test('reimportar o XLSX atualiza por ID, sem duplicar nem alterar o caixa', () => {
+  const header = ['ID da antecipação', 'Tipo', 'Vencimento', 'Situação', 'Valor bruto (R$)', 'Taxa da cobrança/venda (R$)', 'Taxa de antecipação (R$)', 'Valor a receber (R$)'];
+  const row = ['id-1', 'Parcela 1 de 2', '15/01/2027', 'Em análise', 'R$ 155,00', 'R$ 5,00', 'R$ 3,00', 'R$ 147,00'];
+  const pending = parseAsaasAnticipations([header, row]);
+  const credited = parseAsaasAnticipations([header, [...row.slice(0, 3), 'Creditado', ...row.slice(4)]]);
+  const finance = opening();
+  const initial = mergeAsaasAnticipations(finance, pending);
+  const updated = mergeAsaasAnticipations(initial, credited);
+  const repeated = mergeAsaasAnticipations(updated, pending);
+  assert.deepEqual(repeated, updated);
+  assert.equal(updated.asaasAnticipations.length, 1);
+  assert.deepEqual(asaasAnticipationTotals(updated.asaasAnticipations, 'credited'), {base: 15000, cost: 300, net: 14700, count: 1});
+  assert.equal(snapshot(updated, '2027-01-15').cash, snapshot(finance, '2027-01-15').cash);
 });

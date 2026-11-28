@@ -28,6 +28,7 @@
 .cf-toolbar,.cf-toolbar nav{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px}
 .cf-toolbar{justify-content:space-between}
 .cf-toolbar label{margin:0}
+.cf-toolbar nav{flex-direction:row;align-items:center}
 .company-finance section form .cf-toolbar{justify-content:flex-start;margin-top:14px}
 .cf-metrics,.cf-balances{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:12px;margin:14px 0}
 .cf-metrics>div,.cf-balances>div{display:grid;gap:5px;padding:13px;border-radius:10px;background:var(--soft,#edf3ee)}

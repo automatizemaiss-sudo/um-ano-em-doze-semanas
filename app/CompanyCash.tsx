@@ -2,10 +2,11 @@
 
 import {useEffect, useRef, useState} from 'react';
 import {
-  accountEffect, businessEffect, cents, entriesThrough, entryLabels, monthEnd, nextMonth,
+  accountEffect, asaasQuoteValid, asaasReceivables, asaasReceivableStatus, businessEffect, cents, entriesThrough, entryLabels, isUntouchedAsaasOpeningEntry, monthEnd, nextMonth,
   openInvoices, readFinanceSetup, snapshot, validateEntry,
-  type CashEntry, type CompanyFinance, type EntryKind, type FinanceAccount,
+  type AsaasQuote, type AsaasReceivableStatus, type CashEntry, type CompanyFinance, type EntryKind, type FinanceAccount,
 } from '../lib/company-finance';
+import {asaasAnticipationTotals, mergeAsaasAnticipations, readAsaasAnticipations, type AsaasAnticipation} from '../lib/asaas-anticipations';
 import {readStatement, type StatementRow} from '../lib/finance-statement';
 
 export const showMoney = (amount: number) => (amount / 100).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
@@ -77,7 +78,9 @@ export function CompanyCash({finance, save, today}: Props) {
   const forecast = upcoming.filter(item => item.date && (item.value || item.entry?.amount === 0)).sort((a, b) => a.date.localeCompare(b.date) || b.value - a.value);
   const plannedInMonth = upcoming.filter(item => inMonth(item.date, month));
   const awaitingExpenseAmount = forecast.some(item => item.date <= end && item.entry?.amount === 0);
-  const pendingUndated = upcoming.filter(item => !item.date && item.value);
+  const receivables = asaasReceivables(ledger.entries);
+  const pendingUndated = upcoming.filter(item => !item.date && item.value &&
+    (!item.entry || (asaasReceivableStatus(item.entry) === 'other' && !isUntouchedAsaasOpeningEntry(item.entry))));
   const overdue = forecast.filter(item => item.date < today && !inMonth(item.date, month));
   const overdueNet = overdue.reduce((sum, item) => sum + item.value, 0);
   const openIn = plannedInMonth.reduce((sum, item) => sum + Math.max(0, item.value), 0);
@@ -177,6 +180,14 @@ export function CompanyCash({finance, save, today}: Props) {
         {ledger.openingDebtNote && <p>Saldo inicial com você em {formatDate(ledger.cutoff)}: {ledger.openingDebtNote}.</p>}
         <div className="cf-balances">{balances.filter(account => account.business).map(account => <Metric key={account.id} label={account.name} value={account.balance}/>)}</div>
       </section>
+      {ledger.accounts.some(account => account.id === 'asaas') &&
+        <AsaasReceivables
+          receivables={receivables} report={ledger.asaasAnticipations ?? []} edit={edit}
+          quote={ledger.asaasQuote} today={today}
+          saveQuote={quote => save(current => ({...(current ?? ledger), asaasQuote: quote}))}
+          hasOpeningEstimates={ledger.entries.some(isUntouchedAsaasOpeningEntry)}
+          importReport={rows => save(current => mergeAsaasAnticipations(current ?? ledger, rows))}
+        />}
       <section className="card">
         <h2>Agenda de caixa</h2>
         {awaitingExpenseAmount && <p>Os totais e o caixa projetado consideram as despesas com valor informado.</p>}
@@ -345,6 +356,93 @@ export function CompanyCash({finance, save, today}: Props) {
   </div>;
 }
 
+function AsaasReceivables({receivables, report, hasOpeningEstimates, importReport, edit, quote, today, saveQuote}: {
+  receivables: ReturnType<typeof asaasReceivables>; report: AsaasAnticipation[];
+  hasOpeningEstimates: boolean; importReport: (rows: AsaasAnticipation[]) => void;
+  edit: (entry: CashEntry) => void; quote?: AsaasQuote; today: string; saveQuote: (quote: AsaasQuote) => void;
+}) {
+  const [quoteMessage, setQuoteMessage] = useState('');
+  const [importMessage, setImportMessage] = useState('');
+  const [importing, setImporting] = useState(false);
+  const {awaiting, total} = receivables;
+  const credited = asaasAnticipationTotals(report, 'credited');
+  const review = asaasAnticipationTotals(report, 'review');
+  return <section className="card">
+    <h2>Recebíveis do Asaas</h2>
+    <div className="cf-metrics" aria-live="polite">
+      {quote && <>
+        <Metric label="Valor bruto selecionado" value={quote.gross}/>
+        <Metric label="Líquido se antecipar" value={quote.net}/>
+        <Metric label="Diferença entre bruto e líquido" value={quote.gross - quote.net}/>
+      </>}
+      {report.length > 0 && <>
+        <Metric label="Em análise · líquido estimado" value={review.net}/>
+        <Metric label="Já creditado · líquido no relatório" value={credited.net}/>
+      </>}
+    </div>
+    {quote && <p>Última cotação registrada em {formatDate(quote.quotedOn)}.
+      {quote.due && <> Crédito previsto para {formatDate(quote.due)}, se a antecipação for aprovada.</>}
+    </p>}
+    <details open={!quote}>
+      <summary>{quote ? 'Atualizar cotação do Asaas' : 'Registrar cotação do Asaas'}</summary>
+      <p>Copie os valores do resumo do Asaas. A cotação fica fora do caixa e da agenda.</p>
+      <form onSubmit={event => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        const next = {gross: cents(field(data, 'gross')), net: cents(field(data, 'net')), due: field(data, 'due'), quotedOn: today};
+        if (!asaasQuoteValid(next)) {
+          setQuoteMessage('Confira os valores da cotação e a data prevista. O líquido deve ser menor ou igual ao bruto.');
+          return;
+        }
+        saveQuote(next);
+        setQuoteMessage('Cotação salva.');
+      }}>
+        <div className="form-grid">
+          <label>Valor selecionado<input name="gross" inputMode="decimal" defaultValue={amountInput(quote?.gross)} required/></label>
+          <label>Valor a receber<input name="net" inputMode="decimal" defaultValue={amountInput(quote?.net)} required/></label>
+          <label>Data prevista<input name="due" type="date" defaultValue={quote?.due}/></label>
+        </div>
+        <div><button className="secondary">Salvar cotação</button></div>
+      </form>
+    </details>
+    {quoteMessage && <p role="status">{quoteMessage}</p>}
+    {awaiting.length > 0 && <details>
+      <summary>Recebíveis cadastrados sem antecipação · {showMoney(total)}</summary>
+      {awaiting.map(entry => <div className="cf-line" key={entry.id}>
+        <button className="text-button" onClick={() => edit(entry)}>{entry.name}</button>
+        <span>{formatDate(entry.date)}</span>
+        <strong>{showMoney(entry.amount)}</strong>
+      </div>)}
+    </details>}
+    <details open>
+      <summary>Relatório de antecipações do Asaas</summary>
+      {hasOpeningEstimates && <p>Importe o relatório para conferir as estimativas do arquivo de abertura.</p>}
+      {report.length > 0 && <>
+        <div className="cf-line"><span><strong>Em análise · {review.count} parcela(s)</strong><small>Sem antecipar {showMoney(review.base)} · custo {showMoney(review.cost)}</small></span><strong>{showMoney(review.net)}</strong></div>
+        <div className="cf-line"><span><strong>Já creditado · {credited.count} parcela(s)</strong><small>Sem antecipar {showMoney(credited.base)} · custo {showMoney(credited.cost)}</small></span><strong>{showMoney(credited.net)}</strong></div>
+      </>}
+      <p>Importe uma nova exportação do Asaas para atualizar os pedidos. O caixa é atualizado pela confirmação dos recebimentos em Movimentações ou na Conciliação.</p>
+      <label>Importar relatório de antecipações (XLSX)<input type="file" accept=".xlsx" disabled={importing} onChange={async event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (!file) return;
+        setImporting(true);
+        setImportMessage('');
+        try {
+          const rows = await readAsaasAnticipations(file);
+          importReport(rows);
+          setImportMessage(rows.length + ' registro(s) conferido(s) no relatório.');
+        } catch (error) {
+          setImportMessage(error instanceof Error ? error.message : 'Não foi possível ler o relatório do Asaas.');
+        } finally {
+          setImporting(false);
+        }
+      }}/></label>
+      {(importMessage || importing) && <p role="status">{importing ? 'Lendo o relatório…' : importMessage}</p>}
+    </details>
+  </section>;
+}
+
 function Metric({label, value}: {label: string; value: number}) {
   return <div><span>{label}</span><strong>{showMoney(value)}</strong></div>;
 }
@@ -365,6 +463,7 @@ function EntryEditor({draft, accounts, today, save, close, remove}: {
 }) {
   const [kind, setKind] = useState<EntryKind>(draft.kind ?? 'receipt');
   const [status, setStatus] = useState(draft.status ?? 'confirmed');
+  const [target, setTarget] = useState(draft.to ?? '');
   const amountOptional = kind === 'expense' && status === 'planned';
   const source = ['expense', 'transfer', 'advance', 'refund', 'personalExpense', 'cardPayment'].includes(kind);
   const destination = ['receipt', 'transfer', 'advance', 'refund'].includes(kind);
@@ -379,6 +478,8 @@ function EntryEditor({draft, accounts, today, save, close, remove}: {
       };
       if (source) entry.from = field(data, 'from') || undefined;
       if (destination) entry.to = field(data, 'to') || undefined;
+      if (kind === 'receipt' && status === 'planned' && entry.to === 'asaas')
+        entry.asaasStatus = field(data, 'asaasStatus') as AsaasReceivableStatus;
       if (kind === 'cardPayment' || kind === 'card') entry.invoice = field(data, 'invoice') || undefined;
       if (kind === 'card') entry.due = field(data, 'due') || undefined;
       if (kind === 'receipt') {
@@ -396,7 +497,12 @@ function EntryEditor({draft, accounts, today, save, close, remove}: {
         {kind !== 'cardPayment' && <label>Situação<select name="status" value={status} onChange={event => setStatus(event.target.value as CashEntry['status'])}><option value="confirmed">Efetivado</option><option value="planned">Previsto</option></select></label>}
         <label>{status === 'planned' && kind !== 'cardPayment' ? 'Data prevista' : 'Data efetiva'}<input name="date" type="date" defaultValue={draft.date || (status === 'confirmed' && !draft.id ? today : '')} required={status === 'confirmed' || kind === 'cardPayment'}/></label>
         {source && <AccountField name="from" label="Conta de origem" defaultValue={draft.from} accounts={accounts}/>}
-        {destination && <AccountField name="to" label="Conta de destino" defaultValue={draft.to} accounts={accounts}/>}
+        {destination && <AccountField name="to" label="Conta de destino" value={target} onChange={setTarget} accounts={accounts}/>}
+        {kind === 'receipt' && status === 'planned' && target === 'asaas' &&
+          <label>Situação no Asaas<select name="asaasStatus" defaultValue={asaasReceivableStatus(draft as CashEntry)}>
+            <option value="other">Sem classificação</option>
+            <option value="awaiting">A receber sem antecipação</option>
+          </select></label>}
         {(kind === 'card' || kind === 'cardPayment') && <label>Data de pagamento da fatura<input name="invoice" type="date" required={kind === 'cardPayment'} defaultValue={draft.invoice}/></label>}
         {kind === 'card' && <label>Vencimento informado da fatura<input name="due" type="date" defaultValue={draft.due}/></label>}
       </div>
@@ -410,7 +516,10 @@ function EntryEditor({draft, accounts, today, save, close, remove}: {
   </section>;
 }
 
-function AccountField({name, label, defaultValue, accounts}: {name: string; label: string; defaultValue?: string; accounts: FinanceAccount[]}) {
-  return <label>{label}<select name={name} defaultValue={defaultValue ?? ''}><option value="">Selecione</option>
+function AccountField({name, label, defaultValue, accounts, value, onChange}: {
+  name: string; label: string; defaultValue?: string; accounts: FinanceAccount[]; value?: string; onChange?: (value: string) => void;
+}) {
+  return <label>{label}<select name={name} defaultValue={value === undefined ? defaultValue ?? '' : undefined}
+    value={value} onChange={onChange ? event => onChange(event.target.value) : undefined}><option value="">Selecione</option>
     {accounts.map(account => <option key={account.id} value={account.id}>{account.name} · {account.business ? 'empresa' : 'pessoal'}</option>)}</select></label>;
 }
