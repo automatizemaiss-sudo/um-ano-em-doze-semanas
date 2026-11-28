@@ -7,6 +7,7 @@ import {
   type AsaasQuote, type AsaasReceivableStatus, type CashEntry, type CompanyFinance, type EntryKind, type FinanceAccount,
 } from '../lib/company-finance';
 import {asaasAnticipationTotals, mergeAsaasAnticipations, readAsaasAnticipations, type AsaasAnticipation} from '../lib/asaas-anticipations';
+import {AsaasLive} from './AsaasLive';
 import {readStatement, type StatementRow} from '../lib/finance-statement';
 
 export const showMoney = (amount: number) => (amount / 100).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
@@ -369,6 +370,7 @@ function AsaasReceivables({receivables, report, hasOpeningEstimates, importRepor
   const review = asaasAnticipationTotals(report, 'review');
   return <section className="card">
     <h2>Recebíveis do Asaas</h2>
+    <AsaasLive/>
     <div className="cf-metrics" aria-live="polite">
       {quote && <>
         <Metric label="Valor bruto selecionado" value={quote.gross}/>

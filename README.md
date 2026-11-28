@@ -51,3 +51,12 @@ Distribuições iniciais são sugestões editáveis. Comercial usa padrões em `
 
 ## Semanas terminando no domingo
 Desde esta versão a primeira semana termina no primeiro domingo após o início, e as outras onze vão de segunda a domingo. Para o início em 06/10/2026: Semana 1 = 06–11/10; Semana 2 = 12–18/10; Semana 12 = 21–27/12. São 83 dias reais; o fim exclusivo é 28/12 às 00h. O ano virtual continua em 365 dias e usa a duração real. A migração preserva os snapshots anteriores em `previousCalendarWeeks` e redistribui registros por data. Metas e pesos permanecem associados ao número da semana. Registros fora do novo período ficam preservados em `unassignedEntries`.
+
+### Consulta de antecipações do Asaas
+
+No servidor, configure `ASAAS_API_KEY` com a chave de produção do Asaas e
+`ASAAS_DASHBOARD_USER_ID` com o ID exibido em **Conexão e backup** no navegador
+autorizado. O endpoint verifica a sessão do Supabase antes de consultar o Asaas.
+Abra **Financeiro da empresa → Visão geral → Recebíveis do Asaas** para atualizar
+a lista e simular os recebíveis selecionados. As simulações individuais não
+criam solicitações de antecipação.
