@@ -7,7 +7,7 @@ import {
   type AsaasQuote, type AsaasReceivableStatus, type CashEntry, type CompanyFinance, type EntryKind, type FinanceAccount,
 } from '../lib/company-finance';
 import {asaasAnticipationTotals, mergeAsaasAnticipations, readAsaasAnticipations, type AsaasAnticipation} from '../lib/asaas-anticipations';
-import {AsaasLive} from './AsaasLive';
+import {AsaasLive, type AsaasFullQuote} from './AsaasLive';
 import {readStatement, type StatementRow} from '../lib/finance-statement';
 
 export const showMoney = (amount: number) => (amount / 100).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
@@ -33,6 +33,7 @@ export function CompanyCash({finance, save, today}: Props) {
   const [editingRule, setEditingRule] = useState<string | null>(null);
   const [statementDate, setStatementDate] = useState('');
   const [statementBalance, setStatementBalance] = useState('');
+  const [fullQuote, setFullQuote] = useState<AsaasFullQuote | null>(null);
   const editor = useRef<HTMLDivElement>(null);
   const statementImport = useRef(0);
   useEffect(() => {
@@ -66,6 +67,13 @@ export function CompanyCash({finance, save, today}: Props) {
   const invoicesThrough = monthEnd(nextMonth(through.slice(0, 7)));
   const entries = entriesThrough(ledger, invoicesThrough);
   const {balances, cash, debt} = snapshot(ledger, today);
+  const hasAsaas = ledger.accounts.some(account => account.id === 'asaas');
+  const asaasReport = ledger.asaasAnticipations ?? [];
+  const underReview = asaasReport.length ? asaasAnticipationTotals(asaasReport, 'review').net : undefined;
+  const liveDate = fullQuote && new Date(fullQuote.quotedAt).toLocaleDateString('en-CA', {timeZone: 'America/Sao_Paulo'});
+  const currentQuote = liveDate === today ? fullQuote : null;
+  const quoteNet = currentQuote?.net ?? ledger.asaasQuote?.net;
+  const hypotheticalCash = quoteNet !== undefined && underReview !== undefined ? cash + quoteNet + underReview : undefined;
   const invoices = openInvoices(entries, today);
   const payableInvoices = invoices.filter(invoice => invoice.open > 0);
   const upcoming = [
@@ -181,14 +189,29 @@ export function CompanyCash({finance, save, today}: Props) {
         {ledger.openingDebtNote && <p>Saldo inicial com você em {formatDate(ledger.cutoff)}: {ledger.openingDebtNote}.</p>}
         <div className="cf-balances">{balances.filter(account => account.business).map(account => <Metric key={account.id} label={account.name} value={account.balance}/>)}</div>
       </section>
-      {ledger.accounts.some(account => account.id === 'asaas') &&
+      {hasAsaas && <>
+        <section className="card">
+          <h2>Caixa hipotético</h2>
+          <div className="cf-metrics">
+            <Metric label="Caixa atual" value={cash}/>
+            <Metric label="Líquido se antecipar" value={quoteNet}/>
+            <Metric label="Líquido em análise no relatório" value={underReview}/>
+            <Metric label="Caixa se os valores entrarem" value={hypotheticalCash}/>
+          </div>
+          {currentQuote ? <p>Considera todos os recebíveis elegíveis retornados pelo Asaas na consulta de hoje.</p> :
+            ledger.asaasQuote ? <p>Considera a seleção da cotação registrada em {formatDate(ledger.asaasQuote.quotedOn)}. Para incluir todos os elegíveis, use Simular todos os disponíveis após carregar a lista completa.</p> :
+              <p>Registre uma cotação ou simule todos os recebíveis elegíveis para calcular o cenário.</p>}
+          {underReview === undefined && <p>Importe o relatório do Asaas para incluir as antecipações em análise.</p>}
+          {hypotheticalCash !== undefined && <p>O cenário pressupõe a aprovação dos pedidos e que os valores somados ainda não entraram no caixa.</p>}
+        </section>
         <AsaasReceivables
-          receivables={receivables} report={ledger.asaasAnticipations ?? []} edit={edit}
+          receivables={receivables} report={asaasReport} edit={edit} onFullQuote={setFullQuote}
           quote={ledger.asaasQuote} today={today}
           saveQuote={quote => save(current => ({...(current ?? ledger), asaasQuote: quote}))}
           hasOpeningEstimates={ledger.entries.some(isUntouchedAsaasOpeningEntry)}
           importReport={rows => save(current => mergeAsaasAnticipations(current ?? ledger, rows))}
-        />}
+        />
+      </>}
       <section className="card">
         <h2>Agenda de caixa</h2>
         {awaitingExpenseAmount && <p>Os totais e o caixa projetado consideram as despesas com valor informado.</p>}
@@ -357,9 +380,10 @@ export function CompanyCash({finance, save, today}: Props) {
   </div>;
 }
 
-function AsaasReceivables({receivables, report, hasOpeningEstimates, importReport, edit, quote, today, saveQuote}: {
+function AsaasReceivables({receivables, report, hasOpeningEstimates, importReport, edit, quote, today, saveQuote, onFullQuote}: {
   receivables: ReturnType<typeof asaasReceivables>; report: AsaasAnticipation[];
   hasOpeningEstimates: boolean; importReport: (rows: AsaasAnticipation[]) => void;
+  onFullQuote: (quote: AsaasFullQuote | null) => void;
   edit: (entry: CashEntry) => void; quote?: AsaasQuote; today: string; saveQuote: (quote: AsaasQuote) => void;
 }) {
   const [quoteMessage, setQuoteMessage] = useState('');
@@ -370,7 +394,7 @@ function AsaasReceivables({receivables, report, hasOpeningEstimates, importRepor
   const review = asaasAnticipationTotals(report, 'review');
   return <section className="card">
     <h2>Recebíveis do Asaas</h2>
-    <AsaasLive/>
+    <AsaasLive onFullQuote={onFullQuote}/>
     <div className="cf-metrics" aria-live="polite">
       {quote && <>
         <Metric label="Valor bruto selecionado" value={quote.gross}/>
@@ -445,8 +469,8 @@ function AsaasReceivables({receivables, report, hasOpeningEstimates, importRepor
   </section>;
 }
 
-function Metric({label, value}: {label: string; value: number}) {
-  return <div><span>{label}</span><strong>{showMoney(value)}</strong></div>;
+function Metric({label, value}: {label: string; value?: number}) {
+  return <div><span>{label}</span><strong>{value === undefined ? '—' : showMoney(value)}</strong></div>;
 }
 
 function RecurrenceFields({rule, today, cutoffMonth}: {rule?: CompanyFinance['recurring'][number]; today: string; cutoffMonth: string}) {

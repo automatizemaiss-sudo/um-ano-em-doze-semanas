@@ -5,6 +5,7 @@ import {supabase} from '../lib/repository';
 
 type Item = {id: string; name: string; gross: number; due: string};
 type Result = {id: string; gross?: number; net?: number; unavailable?: boolean; documentation?: boolean};
+export type AsaasFullQuote = {net: number; quotedAt: string};
 type Quote = {results: Result[]; quotedAt: string};
 const endpoint = '/api/asaas/anticipation';
 const currency = (amount: number) => (amount / 100).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
@@ -22,7 +23,7 @@ async function query<T>(path: string, ids?: string[]): Promise<T> {
   return data;
 }
 
-export function AsaasLive() {
+export function AsaasLive({onFullQuote}: {onFullQuote: (quote: AsaasFullQuote | null) => void}) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [next, setNext] = useState<number | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
@@ -41,11 +42,15 @@ export function AsaasLive() {
       setNext(null);
       setSelected([]);
       setQuote(null);
+      onFullQuote(null);
     }
     try {
       const page = await query<{items: Item[]; next: number | null}>(endpoint + '?offset=' + offset);
       setItems(previous => offset ? [...new Map([...(previous ?? []), ...page.items].map(item => [item.id, item])).values()] : page.items);
       setNext(page.next);
+      if (!offset && page.next === null && page.items.length === 0) {
+        onFullQuote({net: 0, quotedAt: new Date().toISOString()});
+      }
     } catch (error) {
       setError((error as Error).message);
     } finally {
@@ -53,12 +58,25 @@ export function AsaasLive() {
     }
   }
 
-  async function simulate() {
+  async function simulate(ids: string[]) {
     setError('');
     setQuote(null);
     setBusy(true);
     try {
-      setQuote(await query<Quote>(endpoint, selected));
+      const results: Result[] = [];
+      let quotedAt = '';
+      for (let offset = 0; offset < ids.length; offset += 25) {
+        const batch = await query<Quote>(endpoint, ids.slice(offset, offset + 25));
+        results.push(...batch.results);
+        quotedAt = batch.quotedAt;
+      }
+      const result = {results, quotedAt};
+      setQuote(result);
+      if (next === null && ids.length === items?.length &&
+          result.results.length === ids.length &&
+          result.results.every(item => !item.unavailable && typeof item.net === 'number')) {
+        onFullQuote({net: result.results.reduce((sum, item) => sum + item.net!, 0), quotedAt: result.quotedAt});
+      }
     } catch (error) {
       setError((error as Error).message);
     } finally {
@@ -72,7 +90,9 @@ export function AsaasLive() {
     <div className="cf-toolbar">
       <button type="button" className="primary" disabled={busy} onClick={() => void load(0)}>Consultar disponíveis no Asaas</button>
       {items && items.length > 0 && <button type="button" className="secondary" disabled={busy || selected.length === 0}
-        onClick={() => void simulate()}>Simular hoje ({selected.length})</button>}
+        onClick={() => void simulate(selected)}>Simular hoje ({selected.length})</button>}
+      {items && items.length > 0 && next === null && <button type="button" className="secondary" disabled={busy}
+        onClick={() => void simulate(items.map(item => item.id))}>Simular todos os disponíveis</button>}
     </div>
     {(busy || error) && <p role="status">{busy ? 'Consultando o Asaas…' : error}</p>}
     {items?.length === 0 && <p>Nenhum recebível elegível retornado pelo Asaas.</p>}
@@ -105,7 +125,7 @@ export function AsaasLive() {
       {successful.length > 0 && <p><strong>Líquido simulado {currency(successful.reduce((sum, item) => sum + (item.net ?? 0), 0))}</strong>
         {' em ' + new Date(quote.quotedAt).toLocaleString('pt-BR', {timeZone: 'America/Sao_Paulo'})}.
         {' Soma das simulações individuais.'}</p>}
-      {missing > 0 && <p>O Asaas não retornou uma cotação válida para {missing} dos {quote.results.length} recebíveis selecionados.</p>}
+      {missing > 0 && <p>O Asaas não retornou uma cotação válida para {missing} dos {quote.results.length} recebíveis consultados.</p>}
     </div>}
   </section>;
 }
