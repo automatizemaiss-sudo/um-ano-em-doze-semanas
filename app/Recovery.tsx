@@ -1,4 +1,5 @@
 'use client';
+import type React from 'react';
 import {DailyStudyUpdates} from './DailyStudyUpdates';
 import type {Entry,Period} from '../lib/engine';
 import {setRecoveryEnd} from '../lib/recovery';
@@ -11,12 +12,17 @@ export function RecoveryEntry({entry,setEntry,xSession,setXSession}:{entry:Entry
   <h3>Sono</h3>{check('wokeOnSchedule','Acordei no horário da agenda')}{check('sleptOnSchedule','Dormi no horário da agenda')}
   <DailyStudyUpdates entry={entry} setEntry={setEntry} xSession={xSession} setXSession={setXSession}/></>;
 }
-export function Books({period,update}:{period:Period;update:Update}){
- const books=period.books??[],done=books.filter(b=>b.done).length;
- return <section className="card" style={{marginTop:20}}><div className="section-title"><h2>Livros para finalizar</h2><span>{done} de {books.length}</span></div>
-  <div className="track"><i className="bg-green" style={{width:books.length?done/books.length*100+'%':0}}/></div>
-  {books.map((b,i)=><div key={i} style={{display:'flex',alignItems:'center',gap:12,marginTop:14}}><input type="checkbox" style={{width:18,height:18,flex:'none'}} aria-label={'Terminei '+b.title} checked={b.done} onChange={e=>{const value=e.target.checked;update(p=>{p.books![i].done=value;});}}/><input style={{flex:1,minWidth:0,padding:10,border:'1px solid var(--border)',borderRadius:8,font:'inherit',color:'inherit'}} aria-label={'Livro '+(i+1)} value={b.title} onChange={e=>{const value=e.target.value;update(p=>{p.books![i].title=value;});}}/></div>)}
- </section>;
+function Rows({period,update,field,label}:{period:Period;update:Update;field:'books'|'outcomes';label:string}){
+ return <>{(period[field]??[]).map((b,i)=><div key={i} style={{display:'flex',alignItems:'center',gap:12,marginTop:14}}><input type="checkbox" style={{width:18,height:18,flex:'none'}} aria-label={'Concluir '+b.title} checked={b.done} onChange={e=>{const value=e.target.checked;update(p=>{p[field]![i].done=value;});}}/><textarea rows={1} style={{flex:1,minWidth:0,padding:10,border:'1px solid var(--border)',borderRadius:8,font:'inherit',color:'inherit',minHeight:0,resize:'vertical',fieldSizing:'content'} as React.CSSProperties} aria-label={label+' '+(i+1)} value={b.title} onChange={e=>{const value=e.target.value;update(p=>{p[field]![i].title=value;});}}/></div>)}</>;
+}
+export function FinalGoals({period,update}:{period:Period;update:Update}){
+ const books=period.books??[],outcomes=period.outcomes??[],read=books.filter(b=>b.done).length,booksDone=books.length>0&&read===books.length;
+ return <><section className="card" style={{marginTop:20}}><div className="section-title"><h2>Objetivos finais</h2><span>{outcomes.filter(o=>o.done).length+Number(booksDone)} de {outcomes.length+1}</span></div>
+  <div style={{display:'flex',alignItems:'center',gap:12,marginTop:14}}><input type="checkbox" style={{width:18,height:18,flex:'none'}} aria-label="Todos os livros lidos" checked={booksDone} disabled readOnly/><span style={{padding:10}}>Ler {books.length} livros · {read} de {books.length}</span></div>
+  <Rows period={period} update={update} field="outcomes" label="Objetivo"/></section>
+ <section className="card" style={{marginTop:20}}><div className="section-title"><h2>Livros para finalizar</h2><span>{read} de {books.length}</span></div>
+  <div className="track"><i className="bg-green" style={{width:books.length?read/books.length*100+'%':0}}/></div>
+  <Rows period={period} update={update} field="books" label="Livro"/></section></>;
 }
 export function RecoveryEnd({period,update,message}:{period:Period;update:Update;message:(s:string)=>void}){
  const last=new Date(Date.parse(period.end)-1).toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});

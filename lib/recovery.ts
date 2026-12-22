@@ -2,7 +2,7 @@ import {weekBounds,weekDates,type Metric,type Period,type State,type Week} from 
 import type {BodyRecord} from './strategy.ts';
 // Ciclo de férias: mesmo formato de semanas, só com hábitos de recuperação.
 // Início, fim e livros seguem a agenda do Matheus (viagem em 23/12, "Planejar a volta" em 10/01).
-export const recoveryCycle={id:'ferias-2026-27',name:'Férias 2026/27',start:'2026-12-23T00:00:00-03:00',end:'2027-01-11T00:00:00-03:00',books:['A Morte de Ivan Ilitch','Cabeça Fria, Coração Quente','Ultra-aprendizado','O Poder do Subconsciente']};
+export const recoveryCycle={id:'ferias-2026-27',name:'Férias 2026/27',start:'2026-12-23T00:00:00-03:00',end:'2027-01-11T00:00:00-03:00',books:['A Morte de Ivan Ilitch','Cabeça Fria, Coração Quente','Ultra-aprendizado','O Poder do Subconsciente'],outcomes:['Corpo: voltar com medidas iguais ou melhores que as do fechamento do Período 1','2027 planejado e definido: caminho, mentor e sócio (com ou sem)','Descanso: voltar bem revigorado']};
 const DAY=86400000;
 export const isRecovery=(p:Period)=>p.kind==='recovery';
 const spDate=(t:number)=>new Date(t).toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});
@@ -24,7 +24,7 @@ export function recoveryWeek(period:Period,index:number):Week{
  ],weights:{Comercial:0,'Saúde':40,Estudo:40,Disciplina:20},dailyTargets:{activity},entries:[],reviewed:false,note:'',strategyVersion:1,executionVersion:1,simplificationVersion:1,manualCommercialVersion:1};
 }
 export function makeRecoveryPeriod():Period{
- const p:Period={id:recoveryCycle.id,kind:'recovery',name:recoveryCycle.name,start:recoveryCycle.start,end:recoveryCycle.end,closed:false,weeks:[],goals:[],life:[],strategies:'',commitmentPrinciple:'',commitments:[],books:recoveryCycle.books.map(title=>({title,done:false})),
+ const p:Period={id:recoveryCycle.id,kind:'recovery',name:recoveryCycle.name,start:recoveryCycle.start,end:recoveryCycle.end,closed:false,weeks:[],goals:[],life:[],strategies:'',commitmentPrinciple:'',commitments:[],books:recoveryCycle.books.map(title=>({title,done:false})),outcomes:recoveryCycle.outcomes.map(title=>({title,done:false})),
   // Marcam as migrações do ciclo comercial como já resolvidas.
   calendarVersion:1,strategyVersion:1,areaWeightsVersion:2,confirmedWeightsVersion:2,commercialScheduleVersion:1,commercialPlanVersion:1,weekOneTargetsVersion:1};
  setRecoveryEnd(p,spDate(Date.parse(p.end)-1));
