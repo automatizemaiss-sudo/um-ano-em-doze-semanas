@@ -61,7 +61,7 @@ export function financeTotals(finance:FinanceState,index:number){
  const revenue=addOpening(aggregate(m=>m.revenue),finance.opening.revenue),costs=addOpening(aggregate(m=>monthFinancials(m).costs),finance.opening.costs);
  return {revenue,received:addOpening(aggregate(m=>m.received),finance.opening.received),costs,profit:revenue===null||costs===null?null:currency(revenue-costs),paid:addOpening(aggregate(m=>monthFinancials(m).paid),finance.opening.paid),knownRevenue:sum(scope.filter(Boolean).map(m=>m.revenue??0)),missingMonths:scope.filter(m=>!m||monthFinancials(m).profit===null).length};
 }
-export function financeEditable(p:Period,index:number,now=Date.now()):boolean{return !p.closed&&index>=2&&!p.finance?.months[index]?.closedAt&&now>=Date.parse(weekBounds(p,index).start)&&now<Date.parse(weekBounds(p,index).end);}
+export function financeEditable(p:Period,index:number,now=Date.now()):boolean{return (!p.closed||!!p.closedAt)&&index>=2&&!p.finance?.months[index]?.closedAt&&now>=Date.parse(weekBounds(p,index).start)&&now<Date.parse(weekBounds(p,index).end);}
 export function setFinanceMonth(p:Period,index:number,m:FinanceMonth,now=Date.now()){
  if(!financeEditable(p,index,now))throw new Error('Mês operacional encerrado, futuro ou histórico: dados preservados.');
  for(const value of [m.revenue,m.received,m.operatingCosts,m.operatingPaid,m.ownerCharges,m.ownerChargesPaid,m.cashAvailable,m.ownerDebt,m.obligations])if(value!==null&&(!Number.isFinite(value)||value<0||Math.abs(currency(value)-value)>.000001))throw new Error('Informe valores não negativos com até duas casas decimais.');
